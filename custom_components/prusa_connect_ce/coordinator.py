@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from homeassistant.config_entries import ConfigEntry
@@ -14,6 +15,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_INSTANCE_ID,
@@ -22,6 +24,7 @@ from .const import (
     DEVICE_REFETCH_DELAY,
     DOMAIN,
     FALLBACK_REFRESH,
+    STALE_DEVICE_GRACE,
     STREAM_RESTART_DELAY,
 )
 from .library import (
@@ -102,6 +105,8 @@ class PrusaConnectCoordinator(DataUpdateCoordinator[FleetData]):
         # Devices the stream mentions that the listing does not carry, such
         # as a device of another kind. They are not fetched again and again.
         self._ignored_ids: set[str] = set()
+        # When each registered printer was first missing from the listing.
+        self._missing_since: dict[str, datetime] = {}
 
     async def _async_setup(self) -> None:
         """Read what does not change while the server runs."""
@@ -151,6 +156,7 @@ class PrusaConnectCoordinator(DataUpdateCoordinator[FleetData]):
     def _sync_device_registry(self, data: FleetData) -> None:
         """Keep firmware versions current and drop printers that are gone."""
         registry = dr.async_get(self.hass)
+        now = dt_util.utcnow()
         known = {self.device_identifier(device_id): d for device_id, d in data.devices.items()}
         for entry in dr.async_entries_for_config_entry(registry, self.config_entry.entry_id):
             identifier = next((i for i in entry.identifiers if i[0] == DOMAIN), None)
@@ -158,8 +164,15 @@ class PrusaConnectCoordinator(DataUpdateCoordinator[FleetData]):
                 continue
             device = known.get(identifier)
             if device is None:
-                registry.async_update_device(entry.id, remove_config_entry_id=self.config_entry.entry_id)
-            elif entry.sw_version != device.firmware or entry.name != device.name:
+                # A server that just restarted lists no printer until it
+                # reconnects: only a printer gone for good is removed.
+                since = self._missing_since.setdefault(entry.id, now)
+                if now - since >= STALE_DEVICE_GRACE:
+                    self._missing_since.pop(entry.id, None)
+                    registry.async_remove_device(entry.id)
+                continue
+            self._missing_since.pop(entry.id, None)
+            if entry.sw_version != device.firmware or entry.name != device.name:
                 registry.async_update_device(entry.id, sw_version=device.firmware, name=device.name)
 
     @callback

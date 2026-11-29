@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
@@ -11,7 +12,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.prusa_connect_ce.const import DOMAIN
+from custom_components.prusa_connect_ce.const import DOMAIN, STALE_DEVICE_GRACE
 from custom_components.prusa_connect_ce.library import (
     AuthenticationError,
     CannotConnectError,
@@ -133,8 +134,48 @@ async def test_failed_refetch_falls_back_to_refresh(
     await flush(hass)
     mock_client.device = original  # type: ignore[method-assign]
     assert mock_client.devices_calls == calls + 2
-    # The printer left the server, so its device is removed.
-    assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"{INSTANCE}:{XL}")}) is None
+    # Missing from one listing is not gone: the device stays for now.
+    identifiers = {(DOMAIN, f"{INSTANCE}:{XL}")}
+    assert dr.async_get(hass).async_get_device(identifiers=identifiers) is not None
+
+
+async def test_printer_gone_for_a_day_is_removed(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    mock_client: FakeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    identifiers = {(DOMAIN, f"{INSTANCE}:{XL}")}
+    record = mock_client.records.pop(XL)
+    await coordinator.async_refresh()
+    assert dr.async_get(hass).async_get_device(identifiers=identifiers) is not None
+    freezer.tick(STALE_DEVICE_GRACE)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert dr.async_get(hass).async_get_device(identifiers=identifiers) is None
+    # It comes back with its entities when it reconnects.
+    mock_client.records[XL] = record
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert dr.async_get(hass).async_get_device(identifiers=identifiers) is not None
+    assert _state(hass, "sensor", f"{XL}:state") is not None
+
+
+async def test_server_restart_without_printers_keeps_entities(
+    hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: FakeClient
+) -> None:
+    """A server that restarts lists no printer until each one reconnects."""
+    coordinator = setup_integration.runtime_data
+    records = dict(mock_client.records)
+    mock_client.records.clear()
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    mock_client.records.update(records)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"{INSTANCE}:{XL}")}) is not None
+    assert _state(hass, "sensor", f"{XL}:state") not in (None, STATE_UNAVAILABLE)
 
 
 async def test_new_printer_adds_entities(

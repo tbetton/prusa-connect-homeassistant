@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .const import DOMAIN
 from .coordinator import PrusaConnectConfigEntry, PrusaConnectCoordinator
 from .library import Device, Tool
 
@@ -89,17 +91,31 @@ def async_add_entities_as_found(
     """Add the entities of every printer and tool, now and whenever new ones appear.
 
     An entity whose printer or tool goes away stays registered and becomes
-    unavailable; a printer that leaves the server is removed with its device.
+    unavailable; a printer missing from the server for a day is removed with
+    its device, and its entities come back if it returns.
     """
     coordinator = entry.runtime_data
-    known: set[str] = set()
+    registry = er.async_get(coordinator.hass)
+    # unique_id -> the entity added for it.
+    known: dict[str, Entity] = {}
+
+    def _still_added(unique_id: str) -> bool:
+        entity = known.get(unique_id)
+        if entity is None:
+            return False
+        if not entity.entity_id:
+            # Not added by the platform yet.
+            return True
+        # An entity whose registry entry went away (its device was removed)
+        # is added again when its printer comes back.
+        return registry.async_get_entity_id(entity.entity_id.split(".", 1)[0], DOMAIN, unique_id) is not None
 
     def _add() -> None:
         new: list[Entity] = []
         for device in coordinator.data.devices.values():
             for entity in factory(coordinator, device):
-                if entity.unique_id is not None and entity.unique_id not in known:
-                    known.add(entity.unique_id)
+                if entity.unique_id is not None and not _still_added(entity.unique_id):
+                    known[entity.unique_id] = entity
                     new.append(entity)
         if new:
             async_add_entities(new)

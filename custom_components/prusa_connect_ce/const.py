@@ -47,6 +47,9 @@ CONF_TRUSTED_KEYS: Final = "trusted_keys"
 # The event stream carries every change. This full refresh is only a safety net
 # for a change that reaches no event, such as a camera declared on the server.
 FALLBACK_REFRESH: Final = timedelta(minutes=5)
+# A printer missing from the listing is only removed after this long: a
+# server that restarts lists no printer until each one reconnects.
+STALE_DEVICE_GRACE: Final = timedelta(hours=24)
 
 # How long to gather state-class events about one device before refetching it.
 DEVICE_REFETCH_DELAY: Final = 0.5
