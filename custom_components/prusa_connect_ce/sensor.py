@@ -40,6 +40,7 @@ from .entity import (
     async_add_entities_as_found,
     enabled_heads,
     enabled_slots,
+    entity_adder,
     printer_device_info,
     tool_placeholders,
 )
@@ -277,20 +278,15 @@ async def async_setup_entry(
     materials = coordinator.materials
     if materials is None:
         return
-    known: set[tuple[str, str]] = set()
+    add = entity_adder(hass, async_add_entities)
 
     @callback
     def _add_spools() -> None:
-        new: list[SpoolSensor] = []
-        for key in materials.data or {}:
-            device = coordinator.data.devices.get(key[0])
-            parsed = parse_tool_id(key[1])
-            if key in known or device is None or parsed is None:
-                continue
-            known.add(key)
-            new.append(SpoolSensor(coordinator, materials, device, key[1]))
-        if new:
-            async_add_entities(new)
+        add(
+            SpoolSensor(coordinator, materials, device, tool_id)
+            for device_id, tool_id in materials.data or {}
+            if (device := coordinator.data.devices.get(device_id)) and parse_tool_id(tool_id)
+        )
 
     _add_spools()
     entry.async_on_unload(materials.async_add_listener(_add_spools))

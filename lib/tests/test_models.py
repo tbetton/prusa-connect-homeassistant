@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import tomllib
+from pathlib import Path
+
 import pytest
 
+import prusa_connect
 from prusa_connect import Device, DeviceStates, ToolTree, parse_tool_id
 from prusa_connect.models import Event
 
@@ -156,3 +160,8 @@ def test_event_accessors() -> None:
     assert other.device_id == "d"
     assert other.time is None
     assert Event(type="x", envelope={"data": []}).data == {}
+
+
+def test_version_matches_the_package() -> None:
+    project = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())
+    assert prusa_connect.__version__ == project["project"]["version"]

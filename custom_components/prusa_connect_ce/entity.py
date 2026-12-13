@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
@@ -83,19 +84,11 @@ class PrusaConnectToolEntity(PrusaConnectEntity):
 EntityFactory = Callable[[PrusaConnectCoordinator, Device], Iterable[Entity]]
 
 
-def async_add_entities_as_found(
-    entry: PrusaConnectConfigEntry,
-    async_add_entities: AddConfigEntryEntitiesCallback,
-    factory: EntityFactory,
-) -> None:
-    """Add the entities of every printer and tool, now and whenever new ones appear.
-
-    An entity whose printer or tool goes away stays registered and becomes
-    unavailable; a printer missing from the server for a day is removed with
-    its device, and its entities come back if it returns.
-    """
-    coordinator = entry.runtime_data
-    registry = er.async_get(coordinator.hass)
+def entity_adder(
+    hass: HomeAssistant, async_add_entities: AddConfigEntryEntitiesCallback
+) -> Callable[[Iterable[Entity]], None]:
+    """A callback that adds the entities it is given unless they are already there."""
+    registry = er.async_get(hass)
     # unique_id -> the entity added for it.
     known: dict[str, Entity] = {}
 
@@ -110,15 +103,35 @@ def async_add_entities_as_found(
         # is added again when its printer comes back.
         return registry.async_get_entity_id(entity.entity_id.split(".", 1)[0], DOMAIN, unique_id) is not None
 
-    def _add() -> None:
+    @callback
+    def _add(entities: Iterable[Entity]) -> None:
         new: list[Entity] = []
-        for device in coordinator.data.devices.values():
-            for entity in factory(coordinator, device):
-                if entity.unique_id is not None and not _still_added(entity.unique_id):
-                    known[entity.unique_id] = entity
-                    new.append(entity)
+        for entity in entities:
+            if entity.unique_id is not None and not _still_added(entity.unique_id):
+                known[entity.unique_id] = entity
+                new.append(entity)
         if new:
             async_add_entities(new)
+
+    return _add
+
+
+def async_add_entities_as_found(
+    entry: PrusaConnectConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+    factory: EntityFactory,
+) -> None:
+    """Add the entities of every printer and tool, now and whenever new ones appear.
+
+    An entity whose printer or tool goes away stays registered and becomes
+    unavailable; a printer missing from the server for a day is removed with
+    its device, and its entities come back if it returns.
+    """
+    coordinator = entry.runtime_data
+    add = entity_adder(coordinator.hass, async_add_entities)
+
+    def _add() -> None:
+        add(entity for device in coordinator.data.devices.values() for entity in factory(coordinator, device))
 
     _add()
     entry.async_on_unload(coordinator.async_add_listener(_add))

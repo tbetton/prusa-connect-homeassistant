@@ -162,6 +162,35 @@ async def test_printer_gone_for_a_day_is_removed(
     assert _state(hass, "sensor", f"{XL}:state") is not None
 
 
+async def test_camera_comes_back_with_its_printer(
+    hass: HomeAssistant,
+    setup_integration: MockConfigEntry,
+    mock_client: FakeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    coordinator = setup_integration.runtime_data
+    registry = er.async_get(hass)
+    unique_id = f"{INSTANCE}:camera:cam-demo-01"
+    record = mock_client.records.pop(CORE_ONE)
+    await coordinator.async_refresh()
+    freezer.tick(STALE_DEVICE_GRACE)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    # Removed with its printer, and not moved to the hub meanwhile.
+    assert registry.async_get_entity_id("camera", DOMAIN, unique_id) is None
+
+    mock_client.records[CORE_ONE] = record
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    entity_id = registry.async_get_entity_id("camera", DOMAIN, unique_id)
+    assert entity_id is not None
+    entry = registry.async_get(entity_id)
+    assert entry is not None
+    device = dr.async_get(hass).async_get(entry.device_id or "")
+    assert device is not None
+    assert (DOMAIN, f"{INSTANCE}:{CORE_ONE}") in device.identifiers
+
+
 async def test_server_restart_without_printers_keeps_entities(
     hass: HomeAssistant, setup_integration: MockConfigEntry, mock_client: FakeClient
 ) -> None:

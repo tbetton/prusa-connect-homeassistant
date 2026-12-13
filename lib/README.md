@@ -25,8 +25,12 @@ What it covers:
 - `devices()` (walks every page), `device(id)`, with the tool tree read from the state tree
   (`Device.tools`, 0-based ids such as `0` and `0.2`)
 - `command()` with an idempotency key, and `pause_print`, `resume_print`, `stop_print`,
-  `set_nozzle_temperature(device, celsius, tool="1")`, `set_bed_temperature`, `set_speed`;
-  the value argument is read from the device's capability set
+  `set_nozzle_temperature(device, celsius, tool="1")`, `set_bed_temperature`, `set_speed`,
+  `set_flow`, `set_chamber_temperature`, `set_chamber_fan` (`None` for automatic),
+  `set_chamber_light`; the value argument is read from the device's capability set
+- `Device.dialog` and `dialog_action()` to read and answer the dialog a printer waits on
+- `thumbnail()` for the picture of a file (honours `ETag`)
+- `materials_spools()` and `materials_assignments()` from the optional Materials extension
 - `cameras()`, `snapshot()` (honours 204 and `If-Modified-Since`), `camera_stream()`
 - `events()`: reconnects with backoff, resumes with `Last-Event-ID`, yields
   `StreamConnected` / `StreamDisconnected` so a caller refetches after a gap, raises

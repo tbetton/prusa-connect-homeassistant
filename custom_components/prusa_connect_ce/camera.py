@@ -14,7 +14,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_CAMERAS, DEFAULT_CAMERAS
 from .coordinator import PrusaConnectConfigEntry, PrusaConnectCoordinator
-from .entity import printer_device_info
+from .entity import entity_adder, printer_device_info
 from .library import Camera as ServerCamera
 from .library import PrusaConnectError
 
@@ -35,18 +35,23 @@ async def async_setup_entry(
                 registry.async_remove(entity.entity_id)
         return
     coordinator = entry.runtime_data
-    known: set[str] = set()
+    add = entity_adder(hass, async_add_entities)
+    # Cameras that were put on a printer's device.
+    on_printer: set[str] = set()
 
     @callback
     def _add() -> None:
-        new = []
+        cameras = []
         for camera in coordinator.data.cameras.values():
-            if camera.name in known or not camera.snapshot:
+            if not camera.snapshot:
                 continue
-            known.add(camera.name)
-            new.append(PrusaConnectCamera(coordinator, camera))
-        if new:
-            async_add_entities(new)
+            if camera.device_id in coordinator.data.devices:
+                on_printer.add(camera.name)
+            elif camera.name in on_printer:
+                # Its printer was removed: wait for it rather than move to the hub.
+                continue
+            cameras.append(PrusaConnectCamera(coordinator, camera))
+        add(cameras)
 
     _add()
     entry.async_on_unload(coordinator.async_add_listener(_add))

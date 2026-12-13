@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from freezegun.api import FrozenDateTimeFactory
 from homeassistant.const import STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.prusa_connect_ce.const import DOMAIN
+from custom_components.prusa_connect_ce.const import DOMAIN, STALE_DEVICE_GRACE
 
 from .conftest import CORE_ONE, INSTANCE, XL, FakeClient
 from .helpers import event, flush
@@ -87,6 +88,31 @@ async def test_spool_sensors(
     assert empty.state == STATE_UNKNOWN
     assert empty.attributes["spool_id"] is None
     assert empty.attributes["type"] == "PETG"
+
+
+async def test_spool_comes_back_with_its_printer(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_client: FakeClient,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    mock_client.spools = [_spool(16, 523.6, {"device_id": CORE_ONE, "tool_id": "0", "gone": False})]
+    mock_client.material_tools = {CORE_ONE: [_tool("0", 16)]}
+    await _setup(hass, config_entry)
+    coordinator = config_entry.runtime_data
+    record = mock_client.records.pop(CORE_ONE)
+    await coordinator.async_refresh()
+    freezer.tick(STALE_DEVICE_GRACE)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _entity_id(hass, CORE_ONE, "0") is None
+
+    mock_client.records[CORE_ONE] = record
+    await coordinator.async_refresh()
+    assert coordinator.materials is not None
+    await coordinator.materials.async_refresh()
+    await hass.async_block_till_done()
+    assert _entity_id(hass, CORE_ONE, "0") is not None
 
 
 async def test_spools_follow_extension_events(

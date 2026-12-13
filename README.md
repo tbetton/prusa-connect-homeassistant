@@ -188,8 +188,8 @@ the entities become unavailable until it answers again.
 
 - A server whose address changes must be updated with *Reconfigure*. The entry is keyed by the server's id
   (`instance_id`), so the same server is never added twice, but discovery does not move the address on its own.
-- No services yet (printing a file, cancelling an object), no dialog events. The only update entity is
-  the one for a server that runs inside Home Assistant.
+- The only action is `prusa_connect_ce.press_dialog_button`: none yet to print a file or cancel an object.
+- The only update entity is the one for a server that runs inside Home Assistant.
 - The same printer added through the `prusalink` integration as well appears as a second device.
 
 ## Removal
